@@ -352,7 +352,7 @@ filtered = filtered[
 # ------------------------------------------------------------------
 # Tabs
 # ------------------------------------------------------------------
-overview_tab, map_tab, sp_lab_tab, transition_tab, explorer_tab, data_tab = st.tabs(
+overview_tab, map_tab, sp_lab_tab, transition_tab, explorer_tab, data_tab, custom_tab = st.tabs(
     [
         "Overview",
         "Interactive UP Map",
@@ -360,6 +360,7 @@ overview_tab, map_tab, sp_lab_tab, transition_tab, explorer_tab, data_tab = st.t
         "Party Transitions",
         "Constituency Explorer",
         "Data",
+        "Custom AC List",
     ]
 )
 
@@ -1095,3 +1096,33 @@ st.caption(
     "the 2024 Lok Sabha Assembly-segment EVM data. खंड A and खंड B are historical "
     "classification tools, not forecasts. Verify figures against original source files before publication."
 )
+with custom_tab:
+    st.subheader("Custom AC list")
+    st.caption("Enter Assembly constituency numbers separated by commas or spaces. This map ignores the sidebar filters and is not a forecast.")
+    raw_custom = st.text_area("Assembly constituency numbers", placeholder="e.g. 1, 2, 3", key="custom_ac_numbers")
+    tokens = raw_custom.replace(",", " ").split()
+    invalid = [t for t in tokens if not t.isdecimal()]
+    requested = {int(t) for t in tokens if t.isdecimal()}
+    unknown = sorted(requested - set(df["AC No"]))
+    if invalid: st.error("Invalid entries: " + ", ".join(invalid))
+    if unknown: st.error("Unknown AC numbers: " + ", ".join(map(str, unknown)))
+    if requested and not invalid and not unknown:
+        try:
+            custom_geo = load_geojson()
+            geo_ids = {str(f.get("properties", {}).get("_ac_id", "")) for f in custom_geo.get("features", [])}
+            missing_geometry = sorted(n for n in requested if str(n) not in geo_ids)
+            if missing_geometry: st.error("No boundary found for AC numbers: " + ", ".join(map(str, missing_geometry)))
+            if not missing_geometry:
+                custom_df = df.drop_duplicates(subset=["AC No"]).copy()
+                custom_df["List status"] = custom_df["AC No"].isin(requested).map({True: "Selected", False: "Other ACs"})
+                selected_df = custom_df[custom_df["AC No"].isin(requested)].sort_values("AC No")
+                st.success(f"{len(selected_df)} distinct ACs matched")
+                show_custom_labels = st.checkbox("Show selected AC numbers", value=True, key="custom_ac_labels")
+                fig_custom = px.choropleth_map(custom_df, geojson=custom_geo, locations="ac_id", featureidkey="properties._ac_id", color="List status", color_discrete_map={"Selected": "#e85d2a", "Other ACs": "#dce3e8"}, category_orders={"List status": ["Other ACs", "Selected"]}, hover_name="AC Name", hover_data={"ac_id": False, "AC No": True}, map_style="carto-positron", center={"lat": 26.85, "lon": 80.95}, zoom=5.8, opacity=0.8, title=f"Custom AC list: {len(selected_df)} constituencies")
+                if show_custom_labels: fig_custom = add_ac_labels(fig_custom, selected_df, custom_geo, label_size=10)
+                fig_custom.update_layout(height=700, margin=dict(l=0, r=0, t=45, b=0), legend_title_text="Custom list")
+                st.plotly_chart(fig_custom, use_container_width=True, config={"displaylogo": False, "toImageButtonOptions": {"format": "png", "filename": "custom_ac_list", "scale": 3}})
+                st.dataframe(selected_df[["AC No", "AC Name"]], hide_index=True, use_container_width=True)
+        except Exception as exc:
+            st.error(f"Could not draw the custom map: {exc}")
+            
